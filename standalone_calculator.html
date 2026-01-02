@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculadora de Frete - SGL Standalone</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Axios -->
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    
+    <!-- jsPDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .animate-fade-in { animation: fadeIn 0.5s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body className="bg-slate-50 min-h-screen text-slate-800">
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- ICONS (SVG Components) ---
+        const MapPin = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-slate-400"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
+        const TruckIcon = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-slate-400"><path d="M10 17h4V5H2v12h3"/><path d="M20 17h2v-3.34a4 4 0 0 0-1.17-2.83L19 9h-5"/><path d="M14 17h1"/><circle cx="7.5" cy="17.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></svg>;
+        const Fuel = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5 text-slate-400"><line x1="3" x2="15" y1="22" y2="22"/><line x1="4" x2="14" y1="9" y2="9"/><path d="M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18"/><path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 2 2h0a2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 5"/></svg>;
+        const Save = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>;
+        const ArrowRight = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>;
+        const CheckCircle = () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>;
+
+        // --- SERVICES ---
+        
+        // 1. FIPE Service
+        const fipeApi = axios.create({ baseURL: 'https://parallelum.com.br/fipe/api/v1' });
+        const TIPO_VEICULO = { CAMINHAO: 'caminhoes' };
+
+        // 2. Maps Service (Nominatim)
+        const getCoordinates = async (address) => {
+            const response = await axios.get('https://nominatim.openstreetmap.org/search', {
+                params: { q: address, format: 'json', limit: 1 }
+            });
+            if (response.data && response.data.length > 0) {
+                return {
+                    lat: parseFloat(response.data[0].lat),
+                    lon: parseFloat(response.data[0].lon)
+                };
+            }
+            throw new Error('Endereço não encontrado');
+        };
+
+        const calculateDistance = async (origin, destination) => {
+            try {
+                const [coord1, coord2] = await Promise.all([
+                    getCoordinates(origin),
+                    getCoordinates(destination)
+                ]);
+
+                const R = 6371; // km
+                const dLat = (coord2.lat - coord1.lat) * Math.PI / 180;
+                const dLon = (coord2.lon - coord1.lon) * Math.PI / 180;
+                const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                        Math.cos(coord1.lat * Math.PI / 180) * Math.cos(coord2.lat * Math.PI / 180) *
+                        Math.sin(dLon/2) * Math.sin(dLon/2);
+                const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+                const distance = R * c;
+                
+                return Math.round(distance * 1.2); // +20% road factor
+            } catch (error) {
+                console.error(error);
+                throw error;
+            }
+        };
+
+        // --- COMPONENTS ---
+
+        const VehicleSelect = ({ onSelect }) => {
+            const [marcas, setMarcas] = useState([]);
+            const [modelos, setModelos] = useState([]);
+            const [selectedMarca, setSelectedMarca] = useState('');
+            const [selectedModelo, setSelectedModelo] = useState('');
+            const [loading, setLoading] = useState(false);
+
+            useEffect(() => {
+                fipeApi.get(`/${TIPO_VEICULO.CAMINHAO}/marcas`)
+                    .then(res => setMarcas(res.data))
+                    .catch(err => console.error("Erro marcas", err));
+            }, []);
+
+            const handleMarcaChange = async (e) => {
+                const codMarca = e.target.value;
+                setSelectedMarca(codMarca);
+                setSelectedModelo('');
+                setModelos([]);
+                setLoading(true);
+                try {
+                    const res = await fipeApi.get(`/${TIPO_VEICULO.CAMINHAO}/marcas/${codMarca}/modelos`);
+                    setModelos(res.data.modelos);
+                } catch (error) {
+                    console.error("Erro modelos", error);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const handleModeloChange = (e) => {
+                const codModelo = e.target.value;
+                setSelectedModelo(codModelo);
+                
+                const nomeMarca = marcas.find(m => m.codigo == selectedMarca)?.nome;
+                const nomeModelo = modelos.find(m => m.codigo == codModelo)?.nome;
+                
+                if (nomeMarca && nomeModelo) {
+                    onSelect(`${nomeMarca} - ${nomeModelo}`);
+                }
+            };
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Marca</label>
+                        <select className="w-full p-2 border rounded-lg bg-white" onChange={handleMarcaChange} value={selectedMarca}>
+                            <option value="">Selecione...</option>
+                            {marcas.map(m => <option key={m.codigo} value={m.codigo}>{m.nome}</option>)}
+                        </select>
+                    </div>
+                    <div>
+                        <label className="block text-sm font-medium text-slate-700 mb-1">Modelo {loading && '...'}</label>
+                        <select className="w-full p-2 border rounded-lg bg-white" onChange={handleModeloChange} value={selectedModelo} disabled={!selectedMarca}>
+                            <option value="">Selecione...</option>
+                            {modelos.map(m => <option key={m.codigo} value={m.codigo}>{m.nome}</option>)}
+                        </select>
+                    </div>
+                </div>
+            );
+        };
+
+        const FreightCalculator = () => {
+             const [values, setValues] = useState({
+                origem: '',
+                destino: '',
+                distancia: 0,
+                consumo: 2.5,
+                diesel: 5.89,
+                lucro: 30,
+                produto: '',
+                peso: 0,
+                caminhao: ''
+            });
+            const [total, setTotal] = useState(null);
+            const [loadingDist, setLoadingDist] = useState(false);
+            const [emitted, setEmitted] = useState(false);
+
+            const handleChange = (e) => {
+                const { name, value } = e.target;
+                setValues(prev => ({
+                    ...prev,
+                    [name]: value
+                }));
+            };
+
+            const handleAutoDistance = async () => {
+                if (!values.origem || !values.destino) return alert("Preencha Origem e Destino");
+                setLoadingDist(true);
+                try {
+                    const dist = await calculateDistance(values.origem, values.destino);
+                    setValues(prev => ({ ...prev, distancia: dist }));
+                } catch (e) {
+                    alert("Erro ao calcular distância. Verifique os nomes das cidades.");
+                } finally {
+                    setLoadingDist(false);
+                }
+            };
+
+            const calculate = (e) => {
+                e.preventDefault();
+                const dist = parseFloat(values.distancia);
+                const consumo = parseFloat(values.consumo);
+                const preco = parseFloat(values.diesel);
+                const margem = parseFloat(values.lucro);
+
+                const custoCombustivel = (dist / consumo) * preco;
+                const margemValor = 1 + (margem / 100);
+                const final = custoCombustivel * margemValor;
+                
+                setTotal(final);
+                setEmitted(false); // Reset confirmation if recalc
+            };
+
+            const generatePDF = () => {
+                if (!total) return;
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+
+                doc.setFontSize(22);
+                doc.text("Orçamento de Frete", 20, 20);
+                
+                doc.setFontSize(12);
+                doc.text(`Origem: ${values.origem}`, 20, 40);
+                doc.text(`Destino: ${values.destino}`, 20, 50);
+                doc.text(`Distância: ${values.distancia} km`, 20, 60);
+                doc.text(`Veículo: ${values.caminhao}`, 20, 70);
+                doc.text(`Produto: ${values.produto} (${values.peso} kg)`, 20, 80);
+
+                doc.setFontSize(16);
+                doc.text(`Valor Total: R$ ${total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 20, 100);
+
+                doc.save("orcamento.pdf");
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto p-4 md:p-8">
+                     <div className="bg-slate-900 rounded-2xl p-8 text-white mb-8 shadow-xl">
+                        <h1 className="text-3xl font-bold">🚛 SGL Freight Calculator</h1>
+                        <p className="text-slate-400">Versão Standalone Completa</p>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                        {/* Form */}
+                        <div className="lg:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                             <form onSubmit={calculate} className="space-y-6">
+                                
+                                {/* Veículo */}
+                                <section>
+                                    <h3 className="text-lg font-semibold text-slate-800 mb-4 border-b pb-2">Veículo</h3>
+                                    <VehicleSelect onSelect={(v) => setValues(prev => ({ ...prev, caminhao: v }))} />
+                                    {values.caminhao && <p className="text-sm text-green-600 mt-2 font-medium">Selecionado: {values.caminhao}</p>}
+                                </section>
+
+                                {/* Carga */}
+                                <section className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">Produto</label>
+                                        <input required name="produto" onChange={handleChange} placeholder="Ex: Soja" className="w-full p-2 border rounded-lg" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">Peso (kg)</label>
+                                        <input required name="peso" type="number" onChange={handleChange} className="w-full p-2 border rounded-lg" />
+                                    </div>
+                                </section>
+
+                                {/* Rota */}
+                                <section>
+                                    <h3 className="text-lg font-semibold text-slate-800 mb-4 border-b pb-2">Rota</h3>
+                                    <div className="grid grid-cols-2 gap-4 mb-4">
+                                        <div>
+                                            <label className="block text-sm font-medium text-slate-700 mb-1">Origem</label>
+                                            <div className="relative">
+                                                <div className="absolute left-3 top-2.5"><MapPin /></div>
+                                                <input required name="origem" value={values.origem} onChange={handleChange} className="w-full pl-10 p-2 border rounded-lg" placeholder="Cidade A" />
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-slate-700 mb-1">Destino</label>
+                                             <div className="relative">
+                                                <div className="absolute left-3 top-2.5"><MapPin /></div>
+                                                <input required name="destino" value={values.destino} onChange={handleChange} className="w-full pl-10 p-2 border rounded-lg" placeholder="Cidade B" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-2 items-end">
+                                        <div className="flex-1">
+                                            <label className="block text-sm font-medium text-slate-700 mb-1">Distância (KM)</label>
+                                            <input required name="distancia" type="number" value={values.distancia} onChange={handleChange} className="w-full p-2 border rounded-lg" />
+                                        </div>
+                                        <button type="button" onClick={handleAutoDistance} disabled={loadingDist} className="bg-slate-100 hover:bg-slate-200 px-4 py-2.5 rounded-lg font-medium text-slate-700">
+                                            {loadingDist ? '...' : 'Auto'}
+                                        </button>
+                                    </div>
+                                </section>
+
+                                {/* Custos */}
+                                <section className="grid grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">Consumo</label>
+                                        <input required name="consumo" type="number" step="0.1" value={values.consumo} onChange={handleChange} className="w-full p-2 border rounded-lg" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">Diesel</label>
+                                        <input required name="diesel" type="number" step="0.01" value={values.diesel} onChange={handleChange} className="w-full p-2 border rounded-lg" />
+                                    </div>
+                                     <div>
+                                        <label className="block text-sm font-medium text-slate-700 mb-1">Lucro %</label>
+                                        <input required name="lucro" type="number" value={values.lucro} onChange={handleChange} className="w-full p-2 border rounded-lg" />
+                                    </div>
+                                </section>
+
+                                <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl shadow-lg transition flex justify-center gap-2">
+                                     Calcular <ArrowRight />
+                                </button>
+
+                             </form>
+                        </div>
+
+                         {/* Result Sidebar */}
+                        <div className="lg:col-span-1">
+                            <div className="bg-slate-800 text-white p-6 rounded-2xl shadow-xl sticky top-8">
+                                <h3 className="text-slate-400 text-xs font-bold uppercase tracking-widest mb-4">Resumo</h3>
+                                {total ? (
+                                    <div className="animate-fade-in">
+                                         <div className="text-4xl font-black mb-1">
+                                            R$ {total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                        </div>
+                                        <p className="text-green-400 text-sm font-medium mb-6">Preço final</p>
+                                        
+                                        <div className="space-y-3 mt-8">
+                                            {!emitted ? (
+                                                <button onClick={() => setEmitted(true)} className="w-full bg-blue-600 hover:bg-blue-500 text-white py-3 rounded-lg font-bold flex justify-center gap-2">
+                                                    <Save /> Emitir Orçamento
+                                                </button>
+                                            ) : (
+                                                <div className="space-y-3">
+                                                    <div className="p-3 bg-green-900/50 border border-green-500/30 rounded-lg flex justify-center gap-2 text-green-400 font-medium">
+                                                        <CheckCircle /> Emitido!
+                                                    </div>
+                                                    <button onClick={generatePDF} className="w-full bg-slate-700 hover:bg-slate-600 text-white py-3 rounded-lg font-medium flex justify-center gap-2">
+                                                        <Save /> Baixar PDF
+                                                    </button>
+                                                    <button onClick={() => { setTotal(null); setEmitted(false); }} className="w-full text-slate-400 text-sm">Novo Cálculo</button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div className="text-center py-12 text-slate-500">
+                                        Preencha para calcular
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<FreightCalculator />);
+    </script>
+</body>
+</html>
